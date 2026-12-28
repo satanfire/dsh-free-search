@@ -1,405 +1,415 @@
-// Client entry: host wiring (inject/apply). The DSH wrapper is added by tools/build.mjs.
+// Client entry: one small settings card backed by DSH's configForms service.
 import "./styles.js";
-import { NS, readSettingsOnce, invalidateSettingsCache, bridgeDescribe, bridgeMutate } from "./bridge.js";
-import { tt, activityText, uiLangRevision, getLocaleFace, setLocaleFace, setSidebarEntryController, setSlashCommandsController, setComposerSwitcherController, setActivityPanelController, subscribeUiLocale, notifyUiLocale, resolveUiLocale, getUiLocale, adoptUiLang, panelLabel } from "./i18n.js";
-import { ENGINES, engineLabel, filterEnabledEngines } from "./catalog.js";
-import { setOpenInSidebarBrowser, notifyProviderChange } from "./state.js";
-import { FreeSearchPanelIcon } from "./components.js";
-import { ActivityBody, ActivityTitle } from "./activity.js";
-import { ComposerEngineSwitcher } from "./composer_switcher.js";
-import { FreeSearchPage, FreeSearchSummary, FreeSearchCard } from "./settings.js";
+import { ENGINE_REGISTRY } from "../../lib/engine_meta.js";
+import { CONFIG_FIELDS, DEFAULT_CONFIG, PLUGIN_NS, normalizeConfig } from "../../lib/config_defaults.js";
 
+const inject = ["slots", "configForms"];
 
-const inject = ["slots", "commandUi"];
+const COPY = {
+  zh: {
+    title: "免费搜索与网页抓取",
+    summary: "免费搜索 + 网页抓取，无 API Key。",
+    desc: "只使用免费引擎和本地抓取。搜索/抓取提供方请在「插件 → 网页搜索与抓取」中选择 Free Search 和 Free fetch。",
+    searchSelected: "搜索：Free Search 已选择",
+    searchMissing: (current) => `搜索：尚未选择 Free Search（当前：${current || "自动"}）`,
+    fetchSelected: "抓取：Free fetch 已选择",
+    fetchMissing: (current) => `抓取：尚未选择 Free fetch（当前：${current || "自动"}）`,
+    provider: "首选搜索引擎",
+    providerHint: "先尝试选中的引擎；失败或没有结果时自动回退到其它免费引擎。",
+    auto: "自动（按免费引擎顺序回退）",
+    bingMarket: "Bing 市场",
+    browserFetch: "直连失败或正文过短时使用本机浏览器渲染",
+    browserPath: "浏览器路径（可选）",
+    browserPathHint: "留空自动探测 Chrome / Edge；也可指定 Moli。",
+    searchProxy: "搜索代理（可选）",
+    fetchProxy: "抓取代理（可选）",
+    proxyHint: "例如 http://127.0.0.1:7890；留空跟随系统环境变量。",
+    fakeIp: "允许的假 IP 网段（可选）",
+    fakeIpHint: "每行或空格分隔，例如 198.18.0.0/15；仅用于信任代理的 fake-ip。",
+    reset: "撤销",
+    save: "保存",
+    saving: "保存中…",
+    saved: "已保存",
+    saveFailed: "保存失败，配置可能已被修改，请重试。",
+    invalidMarket: "Bing 市场格式无效，例如 zh-CN。",
+    invalidSearchProxy: "搜索代理 URL 无效。",
+    invalidFetchProxy: "抓取代理仅支持 http/https URL。",
+    invalidFakeIp: "假 IP 网段格式无效，例如 198.18.0.0/15。",
+    loading: "正在读取配置…",
+    unavailable: "当前无法读取插件配置。",
+    readOnly: "当前配置不可写。",
+  },
+  en: {
+    title: "Free search and fetch",
+    summary: "Free search and page fetch without API keys.",
+    desc: "Uses free engines and local fetching only. Pick Free Search and Free fetch in Plugins → Web search and fetch.",
+    searchSelected: "Search: Free Search is selected",
+    searchMissing: (current) => `Search: select Free Search (currently: ${current || "automatic"})`,
+    fetchSelected: "Fetch: Free fetch is selected",
+    fetchMissing: (current) => `Fetch: select Free fetch (currently: ${current || "automatic"})`,
+    provider: "Preferred search engine",
+    providerHint: "Tried first; failed or empty engines fall back to the remaining free engines.",
+    auto: "Auto (free engine fallback order)",
+    bingMarket: "Bing market",
+    browserFetch: "Use the local browser when direct fetch fails or returns too little text",
+    browserPath: "Browser path (optional)",
+    browserPathHint: "Leave empty to detect Chrome or Edge; a Moli path is also supported.",
+    searchProxy: "Search proxy (optional)",
+    fetchProxy: "Fetch proxy (optional)",
+    proxyHint: "For example http://127.0.0.1:7890. Empty follows environment variables.",
+    fakeIp: "Allowed fake-IP CIDRs (optional)",
+    fakeIpHint: "One per line or space-separated, for example 198.18.0.0/15.",
+    reset: "Discard",
+    save: "Save",
+    saving: "Saving…",
+    saved: "Saved",
+    saveFailed: "Save failed; the config may have changed. Try again.",
+    invalidMarket: "Invalid Bing market, for example zh-CN.",
+    invalidSearchProxy: "Invalid search proxy URL.",
+    invalidFetchProxy: "Fetch proxy supports only http/https URLs.",
+    invalidFakeIp: "Invalid fake-IP CIDR, for example 198.18.0.0/15.",
+    loading: "Loading configuration…",
+    unavailable: "Configuration is not available.",
+    readOnly: "Configuration is read-only.",
+  },
+};
+
+function isZh() {
+  try {
+    const language = document.documentElement.lang || navigator.language || "zh";
+    return /^zh/i.test(language);
+  } catch {
+    return true;
+  }
+}
+
+function toDraft(value) {
+  const cfg = normalizeConfig(value);
+  return {
+    provider: cfg.provider,
+    bingMarket: cfg.bingMarket,
+    browserFetch: cfg.browserFetch,
+    browserPath: cfg.browserPath,
+    searchProxy: cfg.searchProxy,
+    fetchProxy: cfg.fetchProxy,
+    allowFakeIpCidrs: cfg.allowFakeIpCidrs.join("\n"),
+  };
+}
+
+function fromDraft(draft) {
+  return normalizeConfig({
+    provider: draft.provider,
+    bingMarket: draft.bingMarket,
+    browserFetch: draft.browserFetch,
+    browserPath: draft.browserPath,
+    searchProxy: draft.searchProxy,
+    fetchProxy: draft.fetchProxy,
+    allowFakeIpCidrs: String(draft.allowFakeIpCidrs ?? "").split(/[\s,]+/),
+  });
+}
+
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+function proxyIsValid(value, protocols) {
+  const text = String(value ?? "").trim();
+  if (text === "") return true;
+  try {
+    const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `http://${text}`);
+    return protocols.includes(url.protocol);
+  } catch {
+    return false;
+  }
+}
+
+function fakeIpIsValid(value) {
+  const entries = String(value ?? "").split(/[\s,]+/).filter(Boolean);
+  for (const entry of entries) {
+    const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(entry);
+    if (v4) {
+      if (v4.slice(1, 5).some((octet) => Number(octet) > 255) || Number(v4[5]) > 32) return false;
+      continue;
+    }
+    const v6 = /^([0-9a-fA-F:]+)\/(\d{1,3})$/.exec(entry);
+    if (v6 && v6[1].includes(":") && Number(v6[2]) <= 128) continue;
+    return false;
+  }
+  return true;
+}
+
+function validateDraft(draft, copy) {
+  const market = String(draft.bingMarket ?? "").trim();
+  if (market !== "" && !/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(market)) return copy.invalidMarket;
+  if (!proxyIsValid(draft.searchProxy, ["http:", "https:", "socks:", "socks5:", "socks5h:"])) return copy.invalidSearchProxy;
+  if (!proxyIsValid(draft.fetchProxy, ["http:", "https:"])) return copy.invalidFetchProxy;
+  if (!fakeIpIsValid(draft.allowFakeIpCidrs)) return copy.invalidFakeIp;
+  return "";
+}
+
+function createCard(form, webForm) {
+  return function FreeSearchConfigCard({ view }) {
+    const copy = COPY[isZh() ? "zh" : "en"];
+    const snapshot = react.useSyncExternalStore(
+      (listener) => form.subscribe(listener),
+      () => form.getSnapshot(),
+      () => form.getSnapshot(),
+    );
+    const webSnapshot = react.useSyncExternalStore(
+      (listener) => webForm.subscribe(listener),
+      () => webForm.getSnapshot(),
+      () => webForm.getSnapshot(),
+    );
+    const [draft, setDraft] = react.useState(null);
+    const [dirty, setDirty] = react.useState(false);
+    const [saving, setSaving] = react.useState(false);
+    const [saved, setSaved] = react.useState(false);
+    const [error, setError] = react.useState("");
+    const ready = snapshot.status === "ready";
+
+    react.useEffect(() => {
+      if (ready && !dirty) setDraft(toDraft(snapshot.value));
+    }, [ready, snapshot.revision, dirty]);
+
+    if (view === "summary") return react_jsx_runtime.jsx("span", { children: copy.summary });
+    if (!ready || draft === null) {
+      return react_jsx_runtime.jsx("div", {
+        className: "dshfs2-root",
+        children: react_jsx_runtime.jsx("p", {
+          className: "dshfs2-msg",
+          children: snapshot.status === "unavailable" ? copy.unavailable : copy.loading,
+        }),
+      });
+    }
+
+    const update = (field, value) => {
+      setDraft((previous) => ({ ...(previous ?? toDraft(snapshot.value)), [field]: value }));
+      setDirty(true);
+      setSaved(false);
+      setError("");
+    };
+
+    const discard = () => {
+      setDraft(toDraft(snapshot.value));
+      setDirty(false);
+      setSaved(false);
+      setError("");
+    };
+
+    const save = async () => {
+      setSaving(true);
+      setSaved(false);
+      setError("");
+      try {
+        const next = fromDraft(draft);
+        const validationError = validateDraft(next, copy);
+        if (validationError) {
+          setError(validationError);
+          return;
+        }
+        const current = normalizeConfig(snapshot.value);
+        const base = snapshot.base !== null && typeof snapshot.base === "object" ? snapshot.base : {};
+        const ops = [];
+        for (const field of CONFIG_FIELDS) {
+          if (same(next[field], current[field])) continue;
+          const fallback = base[field] === undefined ? DEFAULT_CONFIG[field] : base[field];
+          if (same(next[field], fallback)) ops.push({ op: "unset", path: [field] });
+          else ops.push({ op: "set", path: [field], value: next[field] });
+        }
+        const ok = ops.length === 0 || await form.mutate(ops, snapshot.revision);
+        if (ok) {
+          setDirty(false);
+          setSaved(true);
+          setDraft(toDraft(form.getSnapshot().value ?? next));
+        } else {
+          setError(copy.saveFailed);
+        }
+      } catch (cause) {
+        const detail = cause !== null && typeof cause === "object" && "message" in cause ? String(cause.message) : "";
+        setError(detail ? `${copy.saveFailed} ${detail}` : copy.saveFailed);
+      } finally {
+        setSaving(false);
+      }
+    };
+
+    const webReady = webSnapshot.status === "ready";
+    const selectedSearch = webReady ? String(webSnapshot.value?.searchProvider ?? "") : "";
+    const selectedFetch = webReady ? String(webSnapshot.value?.fetchProvider ?? "") : "";
+
+    const field = (label, control, hint) =>
+      react_jsx_runtime.jsxs("label", {
+        className: "dshfs2-field",
+        children: [
+          react_jsx_runtime.jsx("span", { className: "dshfs2-label", children: label }),
+          control,
+          hint ? react_jsx_runtime.jsx("span", { className: "dshfs2-hint", children: hint }) : null,
+        ],
+      });
+
+    return react_jsx_runtime.jsxs("div", {
+      className: "dshfs2-root",
+      children: [
+        react_jsx_runtime.jsxs("div", {
+          children: [
+            react_jsx_runtime.jsx("h2", { className: "dshfs2-title", children: copy.title }),
+            react_jsx_runtime.jsx("p", { className: "dshfs2-desc", children: copy.desc }),
+          ],
+        }),
+        webReady
+          ? react_jsx_runtime.jsxs("div", {
+              className: "dshfs2-providerStatus",
+              children: [
+                react_jsx_runtime.jsx("span", {
+                  className: selectedSearch === "ddg" ? "dshfs2-ok" : "dshfs2-warn",
+                  children: selectedSearch === "ddg" ? copy.searchSelected : copy.searchMissing(selectedSearch),
+                }),
+                react_jsx_runtime.jsx("span", {
+                  className: selectedFetch === "fs-quality-fetch" ? "dshfs2-ok" : "dshfs2-warn",
+                  children: selectedFetch === "fs-quality-fetch" ? copy.fetchSelected : copy.fetchMissing(selectedFetch),
+                }),
+              ],
+            })
+          : null,
+        field(
+          copy.provider,
+          react_jsx_runtime.jsxs("select", {
+            className: "dshfs2-select",
+            value: draft.provider,
+            disabled: !snapshot.writable || saving,
+            onChange: (event) => update("provider", event.target.value),
+            children: [
+              react_jsx_runtime.jsx("option", { value: "", children: copy.auto }),
+              ...ENGINE_REGISTRY.map((engine) =>
+                react_jsx_runtime.jsx("option", {
+                  value: engine.id,
+                  children: isZh() ? engine.label : engine.labelEn ?? engine.label,
+                }, engine.id)
+              ),
+            ],
+          }),
+          copy.providerHint,
+        ),
+        field(
+          copy.bingMarket,
+          react_jsx_runtime.jsx("input", {
+            className: "dshfs2-input",
+            value: draft.bingMarket,
+            disabled: !snapshot.writable || saving,
+            placeholder: "zh-CN",
+            onChange: (event) => update("bingMarket", event.target.value),
+          }),
+        ),
+        react_jsx_runtime.jsxs("label", {
+          className: "dshfs2-check",
+          children: [
+            react_jsx_runtime.jsx("input", {
+              type: "checkbox",
+              checked: draft.browserFetch,
+              disabled: !snapshot.writable || saving,
+              onChange: (event) => update("browserFetch", event.target.checked),
+            }),
+            react_jsx_runtime.jsx("span", { children: copy.browserFetch }),
+          ],
+        }),
+        field(
+          copy.browserPath,
+          react_jsx_runtime.jsx("input", {
+            className: "dshfs2-input",
+            value: draft.browserPath,
+            disabled: !snapshot.writable || saving,
+            onChange: (event) => update("browserPath", event.target.value),
+          }),
+          copy.browserPathHint,
+        ),
+        field(
+          copy.searchProxy,
+          react_jsx_runtime.jsx("input", {
+            className: "dshfs2-input",
+            type: "password",
+            autoComplete: "off",
+            value: draft.searchProxy,
+            disabled: !snapshot.writable || saving,
+            onChange: (event) => update("searchProxy", event.target.value),
+          }),
+          copy.proxyHint,
+        ),
+        field(
+          copy.fetchProxy,
+          react_jsx_runtime.jsx("input", {
+            className: "dshfs2-input",
+            type: "password",
+            autoComplete: "off",
+            value: draft.fetchProxy,
+            disabled: !snapshot.writable || saving,
+            onChange: (event) => update("fetchProxy", event.target.value),
+          }),
+          copy.proxyHint,
+        ),
+        field(
+          copy.fakeIp,
+          react_jsx_runtime.jsx("textarea", {
+            className: "dshfs2-textarea",
+            value: draft.allowFakeIpCidrs,
+            disabled: !snapshot.writable || saving,
+            onChange: (event) => update("allowFakeIpCidrs", event.target.value),
+          }),
+          copy.fakeIpHint,
+        ),
+        react_jsx_runtime.jsxs("div", {
+          className: "dshfs2-actions",
+          children: [
+            react_jsx_runtime.jsx("button", {
+              type: "button",
+              className: "dshfs2-btn dshfs2-btnPrimary",
+              disabled: !dirty || saving || !snapshot.writable,
+              onClick: save,
+              children: saving ? copy.saving : copy.save,
+            }),
+            react_jsx_runtime.jsx("button", {
+              type: "button",
+              className: "dshfs2-btn",
+              disabled: !dirty || saving,
+              onClick: discard,
+              children: copy.reset,
+            }),
+            error
+              ? react_jsx_runtime.jsx("span", { className: "dshfs2-error", role: "alert", children: error })
+              : saved && !dirty
+                ? react_jsx_runtime.jsx("span", { className: "dshfs2-msg", role: "status", "aria-live": "polite", children: copy.saved })
+                : !snapshot.writable
+                  ? react_jsx_runtime.jsx("span", { className: "dshfs2-msg", children: copy.readOnly })
+                  : null,
+          ],
+        }),
+      ],
+    });
+  };
+}
 
 function apply(ctx) {
-  ctx.inject(["locale"], (sctx) => {
-    sctx.effect(() => {
-      const face = sctx.get("locale");
-      setLocaleFace(face);
-      const unsubscribe = typeof face?.subscribe === "function"
-        ? face.subscribe(notifyUiLocale)
-        : sctx.on("locale/change", notifyUiLocale);
-      notifyUiLocale();
-      return () => {
-        unsubscribe?.();
-        if (getLocaleFace() === face) {
-          setLocaleFace(null);
-          notifyUiLocale();
-        }
-      };
-    }, "free-search: UI locale");
-  });
-  // Share the startup read; late responses must not overwrite a card's newer read/save.
-  const initialUiLangRevision = uiLangRevision;
-  const initialSettings = readSettingsOnce();
-  ctx.effect(() => {
-    let active = true;
-    initialSettings.then((result) => {
-      if (!active || uiLangRevision !== initialUiLangRevision || !result?.ok) return;
-      const view = result.value.namespaces.find((n) => n.ns === NS);
-      if (view) adoptUiLang(view.value?.uiLang);
-    }).catch(() => {});
-    return () => { active = false; };
-  }, "free-search: initial UI preference");
-  // 挂插件页 slot：侧栏 插件 → 已安装 → free-search → 行配置页。
-  // rc.1 废弃了旧版设置页的插件配置 slot，只保留 plugins.row.config；
-  // key 规则见 ui-plugin-manager 的 rowConfigKey：<包名>#<patch 里声明的行 id>。
-  // 配置读写走自建 bridge（按页面 base 解析 api/dsh-free-search-settings），不依赖 dsh-web-ui。
-  let sidebarSeatReady = false;
-  let sidebarEntryDispose = null;
-  let sidebarEntryEnabled = true;
-  let sidebarEntryLoaded = false;
-  const syncSidebarEntry = (enabled) => {
-    sidebarEntryEnabled = enabled !== false;
-    if (!sidebarSeatReady || !sidebarEntryLoaded) return;
-    if (sidebarEntryEnabled && sidebarEntryDispose === null) {
-      sidebarEntryDispose = ctx.slots.register(
-        {
-          name: "sidebar.panellist",
-          id: "dsh-free-search",
-          order: 30,
-          label: () => panelLabel(),
-        },
-        FreeSearchPanelIcon
-      );
-    } else if (!sidebarEntryEnabled && sidebarEntryDispose !== null) {
-      sidebarEntryDispose();
-      sidebarEntryDispose = null;
-    }
-  };
-  setSidebarEntryController(syncSidebarEntry);
-  ctx.slots.inject("sidebar.panellist", () => {
-    sidebarSeatReady = true;
-    let label = panelLabel();
-    const unsubscribe = subscribeUiLocale(() => {
-      const nextLabel = panelLabel();
-      if (label === nextLabel) return;
-      label = nextLabel;
-      if (sidebarEntryDispose !== null) {
-        sidebarEntryDispose();
-        sidebarEntryDispose = null;
-      }
-      syncSidebarEntry(sidebarEntryEnabled);
-    });
-    initialSettings
-      .then((result) => {
-        if (!sidebarSeatReady) return;
-        const view = result?.ok ? result.value.namespaces.find((n) => n.ns === NS) : undefined;
-        sidebarEntryLoaded = true;
-        syncSidebarEntry(view?.value?.sidebarEntry !== false);
-      })
-      .catch(() => {
-        if (!sidebarSeatReady) return;
-        sidebarEntryLoaded = true;
-        syncSidebarEntry(true);
-      });
+  const form = ctx.configForms.get(PLUGIN_NS);
+  const webForm = ctx.configForms.get("web");
+  const Card = createCard(form, webForm);
+  const register = () => {
+    const disposeRow = ctx.slots.inject("plugins.row.config", () =>
+      ctx.slots.register(
+        { name: "plugins.row.config", key: "dsh-free-search#web-search-free" },
+        Card,
+      )
+    );
+    const disposeBundle = ctx.slots.inject("plugins.bundle.config", () =>
+      ctx.slots.register(
+        { name: "plugins.bundle.config", key: "dsh-free-search" },
+        Card,
+      )
+    );
     return () => {
-      unsubscribe();
-      sidebarSeatReady = false;
-      sidebarEntryLoaded = false;
-      setSidebarEntryController(null);
-      if (sidebarEntryDispose !== null) {
-        sidebarEntryDispose();
-        sidebarEntryDispose = null;
-      }
-    };
-  });
-  ctx.slots.inject("main", () =>
-    ctx.slots.register(
-      {
-        name: "main",
-        key: "dsh-free-search",
-      },
-      FreeSearchPage
-    )
-  );
-  ctx.slots.inject("plugins.row.config", () =>
-    ctx.slots.register(
-      {
-        name: "plugins.row.config",
-        key: "dsh-free-search#web-search-free",
-      },
-      (slotProps) =>
-        slotProps && slotProps.view === "summary"
-          ? react_jsx_runtime.jsx(FreeSearchSummary, {})
-          : react_jsx_runtime.jsx(FreeSearchCard, { page: true })
-    )
-  );
-  // /free-search-engine 弹出式命令：输入 "/" 选中后弹出引擎列表，点选即切换。
-  // 等效于设置页切换引擎+保存；命令只改 provider 配置，搜索仍走回退链。
-  // description 必须传函数：ui-commands 读回的是 contribution.description()，
-  // 传字符串会抛 TypeError: contribution.description is not a function；该异常
-  // 会让整份 "/" 候选列表一起失败，菜单空白、其他命令也一起点不到。
-  // #101: also claim the bundle-level seat (keyed by the package name) so the
-  // card renders on the bundle page itself, between the description and the
-  // rows. The row-level seat stays registered for the older entry point.
-  ctx.slots.inject("plugins.bundle.config", () =>
-    ctx.slots.register(
-      {
-        name: "plugins.bundle.config",
-        key: "dsh-free-search",
-      },
-      (slotProps) =>
-        slotProps && slotProps.view === "summary"
-          ? react_jsx_runtime.jsx(FreeSearchSummary, {})
-          : react_jsx_runtime.jsx(FreeSearchCard, { page: true })
-    )
-  );
-  // #144：右侧栏面板。宿主 0.2.2-rc.1+ 才有 sidebarRightTabs / sidebarRight，
-  // 旧宿主上这两个服务不存在——必须整体跳过，不能让插件因为缺服务而失败。
-  const ACTIVITY_TAB_ID = "dsh-free-search-activity";
-  const ACTIVITY_TAB_KIND = "free-search-activity";
-  let activitySeatReady = false;
-  let activityDispose = null;
-  // 只有 ctx.inject 回调里的子上下文才有权访问 sidebarRightTabs；
-  // 在根 ctx 上读这个属性会直接抛 "without inject"。
-  let activityCtx = null;
-  const mountActivity = () => {
-    if (!activitySeatReady || activityDispose !== null) return;
-    const owner = activityCtx;
-    if (owner === null) return;
-    // 夹具/旧宿主可能注入了座位但没有服务实体：没有 register 就整体跳过。
-    if (typeof owner.sidebarRightTabs?.register !== "function") return;
-    const disposeType = ctx.effect(
-      () => owner.sidebarRightTabs.register({
-        id: ACTIVITY_TAB_ID,
-        kind: ACTIVITY_TAB_KIND,
-        priority: "extension",
-        title: () => activityText(getUiLocale()).title,
-        guide: [{
-          id: "activity",
-          commandId: "free-search.activity",
-          order: 20,
-          title: () => activityText(getUiLocale()).guide,
-          description: () => activityText(getUiLocale()).guideDesc,
-          icon: FreeSearchPanelIcon,
-        }],
-      }),
-      "free-search: activity tab type"
-    );
-    const bodyDispose = ctx.slots.inject("sidebar.right.pane.tab", () =>
-      ctx.slots.register(
-        { name: "sidebar.right.pane.tab", key: ACTIVITY_TAB_ID },
-        (slotProps) =>
-          react_jsx_runtime.jsx(ActivityBody, {
-            sessionId: slotProps?.sessionId,
-            onOpenSettings: () => {
-              try {
-                ctx.get("layout")?.selectPanel?.("dsh-free-search");
-              } catch {}
-            },
-          })
-      )
-    );
-    const titleDispose = ctx.slots.inject("sidebar.right.pane.tab.title", () =>
-      ctx.slots.register(
-        { name: "sidebar.right.pane.tab.title", key: ACTIVITY_TAB_ID },
-        ActivityTitle
-      )
-    );
-    activityDispose = () => {
-      titleDispose();
-      bodyDispose();
-      disposeType();
+      disposeBundle?.();
+      disposeRow?.();
     };
   };
-  const unmountActivity = () => {
-    if (activityDispose === null) return;
-    activityDispose();
-    activityDispose = null;
-  };
-  // 服务存在才挂：ctx.inject 里拿不到就跳过，不影响其它座位。
-  try {
-    ctx.inject(["sidebarRightTabs"], (sctx) => {
-      sctx.effect(() => {
-        activityCtx = sctx;
-        activitySeatReady = true;
-        // 面板只依赖 sidebarRightTabs。侧栏浏览器（sidebarRight）是可选的：
-        // 把它列进 inject 会让整个面板在拿不到该服务时一起消失，而且
-        // sctx.get 抛错会跳过下面的 mountActivity，指南列表里就没有这一项了。
-        try {
-          const right = typeof sctx.get === "function" ? sctx.get("sidebarRight") : sctx.sidebarRight;
-          setOpenInSidebarBrowser(
-            typeof right?.openTab === "function"
-              ? (url) => right.openTab("browser", { params: { url } })
-              : null
-          );
-        } catch {
-          setOpenInSidebarBrowser(null);
-        }
-        // 先挂上，再按设置关掉。
-        //
-        // 原来只在 initialSettings 成功且 activityPanel !== false 时才
-        // mountActivity()。那是走桥路的网络请求，请求失败（服务没起来、
-        // 401、超时）就什么都不挂，指南列表里连「搜索动态」这一项都没有，
-        // 用户只会以为功能没了。面板本身是只读的，挂上再关没有代价。
-        mountActivity();
-        initialSettings
-          .then((result) => {
-            const view = result?.ok ? result.value.namespaces.find((n) => n.ns === NS) : undefined;
-            if (view?.value?.activityPanel === false) unmountActivity();
-          })
-          .catch(() => {});
-        return () => {
-          activitySeatReady = false;
-          unmountActivity();
-          if (activityCtx === sctx) activityCtx = null;
-          setOpenInSidebarBrowser(null);
-        };
-      }, "free-search: activity panel");
-    });
-    setActivityPanelController((enabled) => {
-      if (!activitySeatReady) return;
-      if (enabled !== false) mountActivity();
-      else unmountActivity();
-    });
-  } catch {
-    // 旧宿主：没有右侧栏服务，面板整体不出现。
-  }
-  ctx.inject(["commandUi"], (sctx) => {
-    const command = sctx.get("commandUi");
-    sctx.effect(() => {
-      let active = true;
-      let disposeCommands = null;
-      const syncSlashCommands = (enabled) => {
-        if (!active) return;
-        if (enabled !== false && disposeCommands === null) {
-          disposeCommands = registerSlashCommands();
-        } else if (enabled === false && disposeCommands !== null) {
-          disposeCommands();
-          disposeCommands = null;
-        }
-      };
-      setSlashCommandsController(syncSlashCommands);
-      let language = getUiLocale();
-      const unsubscribe = subscribeUiLocale(() => {
-        const nextLanguage = getUiLocale();
-        if (language === nextLanguage) return;
-        language = nextLanguage;
-        if (disposeCommands !== null) {
-          disposeCommands();
-          disposeCommands = registerSlashCommands();
-        }
-      });
-      initialSettings
-        .then((result) => {
-          const view = result?.ok ? result.value.namespaces.find((n) => n.ns === NS) : undefined;
-          syncSlashCommands(view?.value?.slashCommands !== false);
-        })
-        .catch(() => syncSlashCommands(true));
-      return () => {
-        active = false;
-        unsubscribe();
-        setSlashCommandsController(null);
-        if (disposeCommands !== null) {
-          disposeCommands();
-          disposeCommands = null;
-        }
-      };
-    }, "free-search: slash commands");
-    function registerSlashCommands() {
-      const dispose = command.register({
-        name: "free-search-engine",
-        description: () => tt(getUiLocale()).switchEngine,
-        available: () => true,
-        ui: {
-          kind: "popupSelect",
-          options: async () => {
-            const result = await bridgeDescribe();
-            const view = result.ok ? result.value.namespaces.find((n) => n.ns === NS) : undefined;
-            const activeUiLocale = resolveUiLocale(view?.value?.uiLang);
-            const t = tt(activeUiLocale);
-            const current = view?.value?.provider || view?.effectiveProvider || "bing";
-            return filterEnabledEngines(ENGINES, view)
-              .map((e) => ({
-                id: e.id,
-                label: `${engineLabel(e, activeUiLocale)} · ${e.badge === "AUTO" ? t.engineAuto : e.badge === "MULTI" ? t.engineMulti : e.badge === "FREE" ? t.engineFree : "API Key"}`,
-                detail: e.id === current ? t.engineCurrent : undefined,
-                active: e.id === current,
-              }));
-          },
-          onSelect: async (option) => {
-            await bridgeMutate({ ns: NS, ops: [{ op: "set", path: ["provider"], value: option.id }] });
-            invalidateSettingsCache();
-            notifyProviderChange(option.id);
-          },
-        },
-      });
-      const openPanel = command.register({
-        name: "free-search",
-        description: () => tt(getUiLocale()).openPanel,
-        available: () => true,
-        ui: {
-          kind: "action",
-          run: () => {
-            try {
-              ctx.get("layout")?.selectPanel?.("dsh-free-search");
-            } catch {}
-          },
-        },
-      });
-      return () => {
-        dispose();
-        openPanel();
-      };
-    }
-  });
-  // 输入栏模型切换器左侧的搜索引擎热切换下拉菜单（默认开启，可由设置页 composerSwitcher 开关热切换）。
-  // 宿主在 conversation.input.right 紧邻 conversation.input.model 之前渲染；
-  // 旧宿主没有该座位时整体跳过，不影响其它功能。
-  let composerSwitcherSeatReady = false;
-  let composerSwitcherDispose = null;
-  const syncComposerSwitcher = (enabled) => {
-    if (!composerSwitcherSeatReady) return;
-    if (enabled !== false && composerSwitcherDispose === null) {
-      composerSwitcherDispose = ctx.slots.register(
-        {
-          name: "conversation.input.right",
-          id: "dsh-free-search-engine",
-          order: 100,
-        },
-        (slotProps) =>
-          react_jsx_runtime.jsx(ComposerEngineSwitcher, {
-            sessionId: slotProps?.sessionId,
-            onOpenSettings: () => {
-              try {
-                ctx.get("layout")?.selectPanel?.("dsh-free-search");
-              } catch {}
-            },
-          })
-      );
-    } else if (enabled === false && composerSwitcherDispose !== null) {
-      composerSwitcherDispose();
-      composerSwitcherDispose = null;
-    }
-  };
-  setComposerSwitcherController(syncComposerSwitcher);
-  try {
-    ctx.slots.inject("conversation.input.right", () => {
-      composerSwitcherSeatReady = true;
-      // 先挂上（默认开启），再按持久化设置决定是否卸载；请求失败仍保持开启。
-      syncComposerSwitcher(true);
-      initialSettings
-        .then((result) => {
-          if (!composerSwitcherSeatReady) return;
-          const view = result?.ok ? result.value.namespaces.find((n) => n.ns === NS) : undefined;
-          if (view?.value?.composerSwitcher === false) syncComposerSwitcher(false);
-        })
-        .catch(() => {});
-      return () => {
-        composerSwitcherSeatReady = false;
-        setComposerSwitcherController(null);
-        if (composerSwitcherDispose !== null) {
-          composerSwitcherDispose();
-          composerSwitcherDispose = null;
-        }
-      };
-    });
-  } catch {
-    setComposerSwitcherController(null);
-    // 旧宿主：没有输入栏右侧槽位，跳过。
-  }
+  ctx.effect(
+    () => ctx.configForms.whileServed([PLUGIN_NS], register),
+    "free-search: config page",
+  );
 }
 
 export { apply, inject };

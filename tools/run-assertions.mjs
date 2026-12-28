@@ -23,14 +23,7 @@ function runScript(name) {
     let spawnError = null;
     const child = spawn(process.execPath, [path.join("tools", name)], {
       cwd: root,
-      // Tests must stay offline and deterministic: pin the auto default so an
-      // apply() in a test never starts the startup region probe (which can keep
-      // sockets/handles open and make the whole script hang after its checks).
-      env: {
-        ...process.env,
-        DSH_FREE_SEARCH_ACTIVITY_NO_PERSIST: "1",
-        DSH_FREE_SEARCH_DEFAULT: process.env.DSH_FREE_SEARCH_DEFAULT ?? "bing",
-      },
+      env: { ...process.env },
       windowsHide: true,
     });
     const timer = setTimeout(() => {
