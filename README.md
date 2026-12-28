@@ -7,9 +7,9 @@
 ## 功能
 
 - **免费搜索**：注册宿主 `web_search` 使用的搜索提供方 `ddg`（显示名 **Free Search**）。
-  - 免 Key 引擎：Bing、DuckDuckGo HTML / Lite、百度 HTML、360 搜索、搜狗、今日头条、微信文章等。
+  - 免 Key 引擎：Bing、百度网页、DuckDuckGo。
+  - 设置页可选：自动、Bing、百度、DuckDuckGo。
   - 默认首选 Bing，再回退到百度、DuckDuckGo；每次搜索最多尝试 3 个免费引擎。
-  - 360、搜狗、今日头条和微信不在默认回退链，可在设置中手动选择。
   - 单个引擎只请求一次；失败或空结果后冷却 60 秒。
   - 不需要配置 API Key。
 - **网页抓取**：注册宿主 `web_fetch` 使用的抓取提供方 `fs-quality-fetch`（显示名 **Free fetch**）。

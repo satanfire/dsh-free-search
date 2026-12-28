@@ -105,7 +105,7 @@ check("client uses DSH configForms and no legacy bridge", () => {
 
 check("only free engine modules remain", () => {
   const engines = fs.readdirSync(new URL("lib/engines", root)).sort();
-  assert.deepEqual(engines, ["bing.js", "ddg-lite.js", "ddg.js", "shared.js"]);
+  assert.deepEqual(engines, ["bing.js", "ddg.js", "shared.js"]);
   assert.equal(fs.existsSync(new URL("lib/search_provider.js", root)), true);
   assert.equal(fs.existsSync(new URL("lib/fetch_provider.js", root)), true);
 });

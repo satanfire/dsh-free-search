@@ -14,8 +14,11 @@ const paid = ["exa", "tavily", "firecrawl", "parallel", "zhipu", "perplexity", "
 await check("catalog contains only keyless free engines", () => {
   for (const id of paid) assert.equal(isFreeEngine(id), false, `${id} must be removed`);
   for (const id of DEFAULT_SEARCH_ORDER) assert.equal(FREE_ENGINE_IDS.includes(id), true, `${id} is missing`);
-  assert.deepEqual(FREE_ENGINE_IDS.slice(0, 3), ["bing", "ddg", "ddg-lite"]);
-  assert.deepEqual(DEFAULT_SEARCH_ORDER, ["bing", "baidu-html", "ddg", "ddg-lite"]);
+  assert.deepEqual(FREE_ENGINE_IDS, ["bing", "ddg", "baidu-html"]);
+  assert.deepEqual(DEFAULT_SEARCH_ORDER, ["bing", "baidu-html", "ddg"]);
+  for (const id of ["so360", "so360-baike", "so360-news", "sogou", "wechat", "toutiao", "ddg-lite"]) {
+    assert.equal(FREE_ENGINE_IDS.includes(id), false, `${id} must be removed from the picker`);
+  }
   assert.equal(FREE_ENGINE_IDS.includes("so360-image"), false, "image search was removed");
 });
 
