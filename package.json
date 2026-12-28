@@ -1,6 +1,6 @@
 {
   "name": "dsh-free-search",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "packageManager": "pnpm@11.21.0",
   "description": "Free, keyless web search and page fetch for DeepSeek Harness.",
   "type": "module",
